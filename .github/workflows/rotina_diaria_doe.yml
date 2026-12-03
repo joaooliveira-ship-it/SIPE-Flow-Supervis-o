@@ -1,0 +1,30 @@
+name: Rotina Diaria - Varredura DOE-MT
+
+on:
+  schedule:
+    - cron: '0 11 * * 1-5'  # Executa de segunda a sexta às 07:00 MT (11:00 UTC)
+  workflow_dispatch:        # Permite rodar manualmente a qualquer momento
+
+jobs:
+  varredura_doe:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar Código do Repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar Dependências
+        run: |
+          pip install -r requirements.txt
+
+      - name: Executar Varredura
+        env:
+          PYTHONUNBUFFERED: "1"
+          WEBHOOK_ATOS_DOE_URL: ${{ secrets.WEBHOOK_ATOS_DOE_URL }}
+        run: |
+          python extrator_doe.py
