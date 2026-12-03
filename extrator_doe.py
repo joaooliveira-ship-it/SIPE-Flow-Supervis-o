@@ -25,15 +25,17 @@ def eh_ato_educacao_profissional(texto_materia):
     """
     texto = texto_materia.upper()
 
-    # 1.1 Filtro Negativo de Atos de Pessoal, Administrativos e Licitatórios
+    # 1.1 Filtro Negativo com limites de palavra para não colidir com 'INTERMEDIÁRIAS'
     termos_descarte = [
-        "NOMEAR", "EXONERAR", "LICENÇA", "FÉRIAS", "PREGÃO", "CONTRATO Nº",
-        "DISPENSA DE LICITAÇÃO", "APOSENTADORIA", "PROGRESSÃO FUNCIONAL",
-        "ESTÁGIO PROBATÓRIO", "DIÁRIA", "LOCAÇÃO", "PRESTAÇÃO DE CONTAS",
-        "EXTRATO DE TERMO ADITIVO", "ATA DE REGISTRO DE PREÇOS"
+        r'\bNOMEAR\b', r'\bEXONERAR\b', r'\bLICENÇA\b', r'\bFÉRIAS\b', r'\bPREGÃO\b', 
+        r'CONTRATO\s+N[º°.]', r'DISPENSA\s+DE\s+LICITAÇÃO', r'\bAPOSENTADORIA\b', 
+        r'PROGRESSÃO\s+FUNCIONAL', r'ESTÁGIO\s+PROBATÓRIO', r'\bDIÁRIAS?\b', 
+        r'\bLOCAÇÃO\b', r'PRESTAÇÃO\s+DE\s+CONTAS', r'EXTRATO\s+DE\s+TERMO\s+ADITIVO', 
+        r'ATA\s+DE\s+REGISTRO\s+DE\s+PREÇOS'
     ]
-    if any(td in texto for td in termos_descarte):
-        return False
+    for td in termos_descarte:
+        if re.search(td, texto):
+            return False
 
     # 1.2 Filtro Negativo de Ensino Não-Profissionalizante
     if any(inf in texto for inf in ["EDUCAÇÃO INFANTIL", "ENSINO FUNDAMENTAL", "CRECHE"]):
@@ -69,36 +71,33 @@ def extrair_metadados_doe(materia_json):
     m_ato = re.search(r'ATO:?\s*(\d+/\d{4})\s*[-–]\s*CEE/MT', texto, flags=re.IGNORECASE)
     num_ato = f"Ato {m_ato.group(1)}-CEE/MT" if m_ato else "Ato CEE/MT"
 
-    # 2.2 Identificação de Processo e Parecer Técnico
-    m_proc = re.search(r'Processo\s*(?:N[º°.]?)?\s*([0-9/A-Z-]+)', texto, flags=re.IGNORECASE)
-    m_parecer = re.search(r'Parecer\s*(?:CEPS\s*)?(?:N[º°.]?)?\s*([0-9/A-Z-]+)', texto, flags=re.IGNORECASE)
-    processo = m_proc.group(1) if m_proc else ""
-    parecer = m_parecer.group(1) if m_parecer else ""
+    # 2.2 Identificação de Processo e Parecer Técnico (Blindado contra letra 's')
+    m_proc = re.search(r'Processos?\s*(?:N[º°.]?)?\s*([0-9][0-9/A-Z.-]*)', texto, flags=re.IGNORECASE)
+    m_parecer = re.search(r'Pareceres?\s*(?:CEPS\s*)?(?:N[º°.]?\s*)?([0-9/]+)', texto, flags=re.IGNORECASE)
+    processo = m_proc.group(1).rstrip('.,-') if m_proc else ""
+    parecer = m_parecer.group(1).rstrip('.,-') if m_parecer else ""
 
-    # 2.3 Identificação da Instituição de Ensino
+    # 2.3 Identificação da Instituição de Ensino (Blindado sem capturar None)
     m_inst = re.search(r'INTERESSAD[OA]\s*(?:\\([A-Z]\\))?\s*:\s*([^,]+)', texto, flags=re.IGNORECASE)
-    if m_inst:
+    if m_inst and m_inst.group(1):
         instituicao = m_inst.group(1).strip()
     else:
         m_inst_fallback = re.search(r'(?:ESCOLA|COL[ÉE]GIO|INSTITUTO|CENTRO|FACULDADE|ETEC|COMPLEXO)\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ\s\.\-0-9]+?)(?=\s*[,-–]|\s+localizada|\s+mantid)', texto_up)
         instituicao = m_inst_fallback.group(0).strip() if m_inst_fallback else "INSTITUIÇÃO NÃO IDENTIFICADA"
 
-    # 2.4 Município Sede da Instituição
-    m_sede = re.search(r'localizada\s+na\s+[^,]+,\s*(?:Bairro\s+[^,]+,\s*)?Munic[íi]pio\s+de\s+([A-Za-zÀ-ÿ\s]+?)(?:-MT|/MT)', texto, flags=re.IGNORECASE)
-    if not m_sede:
-        m_sede = re.search(r'(?:COM\s+SEDE|LOCALIZAD[AO]|SITUAD[AO]|MUNIC[ÍI]PIO)\s+(?:EM|NO|DE)?\s*([A-Za-zÀ-ÿ\s]+?)(?=\s*[,-–.]|\s+MT|\s+ESTADO)', texto, flags=re.IGNORECASE)
+    # 2.4 Município Sede da Instituição (Correção de hífen)
+    m_sede = re.search(r'Munic[íi]pio\s+de\s+([A-Za-zÀ-ÿ\s]+?)(?:-MT|/MT|\s*,\s*mantid|\s*[,-–])', texto, flags=re.IGNORECASE)
     cidade_sede = m_sede.group(1).strip().upper() if m_sede else "CUIABÁ"
 
     # 2.5 Identificação do Nome do Curso Técnico ou Especialização
-    m_esp = re.search(r'ESPECIALIZAÇÃO\s+TÉCNICA(?:\s+DE\s+N[ÍI]VEL\s+M[ÉE]DIO)?\s+(?:EM\s+)?([A-Za-zÀ-ÿ\s]+?)(?=\s*[-–]|\s+Eixo|\s+EAD|\s+presencial|\s+no\s+período)', texto, flags=re.IGNORECASE)
-    m_curso = re.search(r'Curso\s+d[eo]\s+Educação\s+Profissional\s+Técnica\s+de\s+Nível\s+Médio(?:,\s*|\s+)em\s+([A-Za-zÀ-ÿ\s]+?)(?=\s*[-–]|\s+Eixo|\s+nas\s+formas|\s+presencial|\s+Turma|\s+ofertado|\s+no\s+período)', texto, flags=re.IGNORECASE)
+    m_esp = re.search(r'ESPECIALIZAÇÃO\s+TÉCNICA(?:\s+DE\s+N[ÍI]VEL\s+M[ÉE]DIO)?\s+(?:EM\s+)?([A-Za-zÀ-ÿ\s]+?)(?=[,;\s]*(?:[-–]|Eixo|EAD|presencial|no\s+período))', texto, flags=re.IGNORECASE)
+    m_curso = re.search(r'Curso\s+d[eoa]\s+Educação\s+Profissional\s+Técnica\s+de\s+Nível\s+Médio(?:,\s*|\s+)em\s+([A-Za-zÀ-ÿ\s]+?)(?=[,;\s]*(?:[-–]|Eixo|nas\s+formas|presencial|Turma|ofertado|no\s+período))', texto, flags=re.IGNORECASE)
     
     if m_esp:
         nome_curso = f"ESPECIALIZAÇÃO TÉCNICA EM {m_esp.group(1).strip().upper()}"
     elif m_curso:
         nome_curso = f"TÉCNICO EM {m_curso.group(1).strip().upper()}"
     else:
-        # Busca genérica caso não tenha seguido o padrão exato da frase
         m_tec = re.search(r'T[ÉE]CNICO\s+EM\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ\s]+?)(?=\s*[,.;\n\r]|\s+NA\s+FORMA|\s+MODALIDADE|\s+COM|\s+EIXO|\s+SUBSEQUENTE)', texto_up)
         nome_curso = f"TÉCNICO EM {m_tec.group(1).strip()}" if m_tec else "CURSO TÉCNICO"
 
@@ -109,11 +108,10 @@ def extrair_metadados_doe(materia_json):
     is_renovacao = any(rn in texto_up for rn in ["RENOVAÇÃO DE RECONHECIMENTO", "RENOVAÇÃO DE AUTORIZAÇÃO", "RENOVAÇÃO DO CREDENCIAMENTO"]) and not is_convalidacao
     is_ead = "EAD" in texto_up or "A DISTÂNCIA" in texto_up
 
-    # 2.7 Mapeamento Preciso da Cidade do Curso
+    # 2.7 Mapeamento Preciso da Cidade do Curso (Fora de Sede)
     cidade_curso = cidade_sede
     if is_fora_sede:
-        # Busca a cidade após a menção de 'fora de sede' ou 'polo'
-        m_polo = re.search(r'(?:fora\s+de\s+sede[^\n]*?no\s+[Mm]unic[íi]pio\s+de|ofertado\s+fora\s+de\s+sede,\s*no\s+[Mm]unic[íi]pio\s+de|polo\s+(?:em|no|de)?)\s+([A-Za-zÀ-ÿ\s]+?)(?:-MT|/MT|\s*[,-–.])', texto, flags=re.IGNORECASE)
+        m_polo = re.search(r'(?:fora\s+de\s+sede[^\n]*?no\s+[Mm]unic[íi]pio\s+de|ofertado\s+fora\s+de\s+sede,\s*no\s+[Mm]unic[íi]pio\s+de|polo\s+(?:em|no|de)?)\s+([A-Za-zÀ-ÿ\s]+?)(?:-MT|/MT|\s*[,–.]|\s*-\s*)', texto, flags=re.IGNORECASE)
         if m_polo:
             cidade_candidata = m_polo.group(1).strip().upper()
             if len(cidade_candidata) > 2 and cidade_candidata != cidade_sede:
@@ -146,7 +144,6 @@ def extrair_metadados_doe(materia_json):
         tipo_acao = "INSERIR_NOVO_SEDE"
 
     else:
-        # Concomitante, Subsequente ou Integrado Regular
         if "CONCOMITANTE E SUBSEQUENTE" in texto_up:
             tipo_ato = "AUTORIZAÇÃO ED. PROFISSIONAL CONCOMITANTE E SUBSEQUENTE"
         elif "SUBSEQUENTE" in texto_up:
