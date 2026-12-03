@@ -23,6 +23,9 @@ def eh_ato_educacao_profissional(texto_materia):
     Retorna True se for um ato regulatório do CEE-MT sobre Educação Técnica.
     Descarta sumariamente diárias, exonerações, licitações e ensino fundamental.
     """
+    if not texto_materia or not isinstance(texto_materia, str):
+        return False
+
     texto = texto_materia.upper()
 
     # 1.1 Filtro Negativo com limites de palavra para não colidir com 'INTERMEDIÁRIAS'
@@ -60,8 +63,14 @@ def eh_ato_educacao_profissional(texto_materia):
 # 2. PARSER SEMÂNTICO BASEADO NAS 12 TIPOLOGIAS OFICIAIS E CASOS REAIS
 # ==============================================================================
 def extrair_metadados_doe(materia_json):
+    if not isinstance(materia_json, dict):
+        return None
+
     texto = materia_json.get("conteudo") or materia_json.get("texto") or materia_json.get("descricao") or ""
-    texto = re.sub(r'\s+', ' ', texto).strip()
+    texto = re.sub(r'\s+', ' ', str(texto)).strip()
+    if not texto:
+        return None
+
     texto_up = texto.upper()
     
     pagina = materia_json.get("pagina") or materia_json.get("numero_pagina") or "DOE-MT"
@@ -71,35 +80,42 @@ def extrair_metadados_doe(materia_json):
     m_ato = re.search(r'ATO:?\s*(\d+/\d{4})\s*[-–]\s*CEE/MT', texto, flags=re.IGNORECASE)
     num_ato = f"Ato {m_ato.group(1)}-CEE/MT" if m_ato else "Ato CEE/MT"
 
-    # 2.2 Identificação de Processo e Parecer Técnico (Blindado contra letra 's')
-    m_proc = re.search(r'Processos?\s*(?:N[º°.]?)?\s*([0-9][0-9/A-Z.-]*)', texto, flags=re.IGNORECASE)
-    m_parecer = re.search(r'Pareceres?\s*(?:CEPS\s*)?(?:N[º°.]?\s*)?([0-9/]+)', texto, flags=re.IGNORECASE)
-    processo = m_proc.group(1).rstrip('.,-') if m_proc else ""
-    parecer = m_parecer.group(1).rstrip('.,-') if m_parecer else ""
+    # 2.2 Identificação de Processo e Parecer Técnico
+    m_proc = re.search(r'Processos?\s*(?:N[º°.]?\s*)?([0-9][0-9/A-Z.-]*)', texto, flags=re.IGNORECASE)
+    m_parecer = re.search(r'Parecer(?:es)?\s*(?:CEPS\s*)?(?:N[º°.]?\s*)?([0-9/]+)', texto, flags=re.IGNORECASE)
+    
+    processo = m_proc.group(1).rstrip('.,- ') if m_proc else ""
+    if processo.endswith('/MTe'):
+        processo = processo[:-1]
 
-    # 2.3 Identificação da Instituição de Ensino (Blindado sem capturar None)
+    parecer = m_parecer.group(1).rstrip('.,- ') if m_parecer else ""
+
+    # 2.3 Identificação da Instituição de Ensino
     m_inst = re.search(r'INTERESSAD[OA]\s*(?:\\([A-Z]\\))?\s*:\s*([^,]+)', texto, flags=re.IGNORECASE)
     if m_inst and m_inst.group(1):
-        instituicao = m_inst.group(1).strip()
+        instituicao = re.sub(r'\s+', ' ', m_inst.group(1)).strip()
     else:
         m_inst_fallback = re.search(r'(?:ESCOLA|COL[ÉE]GIO|INSTITUTO|CENTRO|FACULDADE|ETEC|COMPLEXO)\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ\s\.\-0-9]+?)(?=\s*[,-–]|\s+localizada|\s+mantid)', texto_up)
-        instituicao = m_inst_fallback.group(0).strip() if m_inst_fallback else "INSTITUIÇÃO NÃO IDENTIFICADA"
+        instituicao = re.sub(r'\s+', ' ', m_inst_fallback.group(0)).strip() if m_inst_fallback else "INSTITUIÇÃO NÃO IDENTIFICADA"
 
-    # 2.4 Município Sede da Instituição (Correção de hífen)
-    m_sede = re.search(r'Munic[íi]pio\s+de\s+([A-Za-zÀ-ÿ\s]+?)(?:-MT|/MT|\s*,\s*mantid|\s*[,-–])', texto, flags=re.IGNORECASE)
-    cidade_sede = m_sede.group(1).strip().upper() if m_sede else "CUIABÁ"
+    # 2.4 Município Sede da Instituição
+    m_sede = re.search(r'Munic[íi]pio\s+de\s+([A-Za-zÀ-ÿ\s]+?)(?:-MT|/MT|\s*,\s*mantid|\s*[,–\-])', texto, flags=re.IGNORECASE)
+    cidade_sede = re.sub(r'\s+', ' ', m_sede.group(1)).strip().upper() if m_sede else "CUIABÁ"
 
     # 2.5 Identificação do Nome do Curso Técnico ou Especialização
     m_esp = re.search(r'ESPECIALIZAÇÃO\s+TÉCNICA(?:\s+DE\s+N[ÍI]VEL\s+M[ÉE]DIO)?\s+(?:EM\s+)?([A-Za-zÀ-ÿ\s]+?)(?=[,;\s]*(?:[-–]|Eixo|EAD|presencial|no\s+período))', texto, flags=re.IGNORECASE)
     m_curso = re.search(r'Curso\s+d[eoa]\s+Educação\s+Profissional\s+Técnica\s+de\s+Nível\s+Médio(?:,\s*|\s+)em\s+([A-Za-zÀ-ÿ\s]+?)(?=[,;\s]*(?:[-–]|Eixo|nas\s+formas|presencial|Turma|ofertado|no\s+período))', texto, flags=re.IGNORECASE)
     
     if m_esp:
-        nome_curso = f"ESPECIALIZAÇÃO TÉCNICA EM {m_esp.group(1).strip().upper()}"
+        c_nome = re.sub(r'\s+', ' ', m_esp.group(1)).strip().upper()
+        nome_curso = f"ESPECIALIZAÇÃO TÉCNICA EM {c_nome}"
     elif m_curso:
-        nome_curso = f"TÉCNICO EM {m_curso.group(1).strip().upper()}"
+        c_nome = re.sub(r'\s+', ' ', m_curso.group(1)).strip().upper()
+        nome_curso = f"TÉCNICO EM {c_nome}"
     else:
         m_tec = re.search(r'T[ÉE]CNICO\s+EM\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ\s]+?)(?=\s*[,.;\n\r]|\s+NA\s+FORMA|\s+MODALIDADE|\s+COM|\s+EIXO|\s+SUBSEQUENTE)', texto_up)
-        nome_curso = f"TÉCNICO EM {m_tec.group(1).strip()}" if m_tec else "CURSO TÉCNICO"
+        c_nome = re.sub(r'\s+', ' ', m_tec.group(1)).strip() if m_tec else ""
+        nome_curso = f"TÉCNICO EM {c_nome}" if c_nome else "CURSO TÉCNICO"
 
     # 2.6 Detecção das 12 Tipologias e Modalidades Regulatórias
     is_fora_sede = any(fs in texto_up for fs in ["FORA DE SEDE", "DESCENTRALIZAD", "POLO", "EXTENSÃO NO MUNICÍPIO"])
@@ -113,7 +129,7 @@ def extrair_metadados_doe(materia_json):
     if is_fora_sede:
         m_polo = re.search(r'(?:fora\s+de\s+sede[^\n]*?no\s+[Mm]unic[íi]pio\s+de|ofertado\s+fora\s+de\s+sede,\s*no\s+[Mm]unic[íi]pio\s+de|polo\s+(?:em|no|de)?)\s+([A-Za-zÀ-ÿ\s]+?)(?:-MT|/MT|\s*[,–.]|\s*-\s*)', texto, flags=re.IGNORECASE)
         if m_polo:
-            cidade_candidata = m_polo.group(1).strip().upper()
+            cidade_candidata = re.sub(r'\s+', ' ', m_polo.group(1)).strip().upper()
             if len(cidade_candidata) > 2 and cidade_candidata != cidade_sede:
                 cidade_curso = cidade_candidata
 
@@ -163,7 +179,10 @@ def extrair_metadados_doe(materia_json):
     else:
         m_prazo = re.search(r'PRAZO\s+DE\s+(\d+)\s+ANOS', texto_up)
         anos = int(m_prazo.group(1)) if m_prazo else 4
-        ano_atual = int(data_pub.split("/")[-1])
+        try:
+            ano_atual = int(data_pub.split("/")[-1])
+        except Exception:
+            ano_atual = datetime.now().year
         validade = f"{data_pub} a {data_pub[:6]}{ano_atual + anos}"
 
     return {
